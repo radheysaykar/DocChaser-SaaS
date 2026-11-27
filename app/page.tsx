@@ -321,6 +321,20 @@ async function getPractitionerDashboardData(userId: string) {
     .eq('id', userId)
     .single();
 
+    // Fetch system_config
+    const { data: systemConfig } = await supabase
+    .from('system_config')
+    .select('*')
+    .eq('id', 1)
+    .single();
+  
+  // 2. Overwrite null properties directly on the practitioner object
+  if (practitioner) {
+    practitioner.default_total_days = practitioner.default_total_days ?? systemConfig?.default_total_days;
+    practitioner.default_time_of_day = practitioner.default_time_of_day ?? systemConfig?.default_time_of_day;
+    practitioner.default_fractions = practitioner.default_fractions ?? systemConfig?.default_fractions;
+  }
+
   // 2. Fetch sessions and nested requested items for this practitioner
   const { data: sessions } = await supabase
     .from('request_sessions')
@@ -345,6 +359,52 @@ async function getPractitionerDashboardData(userId: string) {
 
 
 
+
+
+
+
+
+
+
+
+
+
+
+
+
+async function updatePractitionerDefaults(formData: FormData) {
+  'use server';
+
+  const supabase = await getSupabaseClient();
+  
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) throw new Error('Unauthorized');
+
+  const totalDaysRaw = formData.get('default_total_days') as string;
+  const timeOfDayRaw = formData.get('default_time_of_day') as string;
+  const fractionsInput = formData.get('default_fractions') as string;
+
+  // Convert empty inputs to null so they revert to system defaults
+  const totalDays = totalDaysRaw ? parseInt(totalDaysRaw, 10) : null;
+  const timeOfDay = timeOfDayRaw ? timeOfDayRaw.trim() : null;
+  
+  const fractions = fractionsInput && fractionsInput.trim() !== ''
+    ? fractionsInput.split(',').map((v) => parseFloat(v.trim())).filter((v) => !isNaN(v))
+    : null;
+
+  const { error } = await supabase
+    .from('practitioners')
+    .update({
+      default_total_days: totalDays,
+      default_time_of_day: timeOfDay,
+      default_fractions: fractions && fractions.length > 0 ? fractions : null,
+    })
+    .eq('id', user.id);
+
+  if (error) throw new Error(error.message);
+
+  revalidatePath('/');
+}
 
 
 
@@ -396,13 +456,15 @@ const { practitioner, sessions } = user
 (
 <div className="space-y-8">
   {/* Header & Logout */}
-  <div className="flex justify-between items-center bg-white border border-gray-200 rounded-xl p-6 shadow-sm">
+  <div className=" items-center bg-white border border-gray-200 rounded-xl p-6 shadow-sm">
     <div>
       <h1 className="text-2xl font-bold text-gray-900">
         Welcome, {practitioner?.firm_name || user.email}
       </h1>
       <p className="text-xs font-mono text-gray-500 mt-1">ID: {user.id}</p>
     </div>
+
+
     <form action={signOut}>
       <button
         type="submit"
@@ -411,6 +473,77 @@ const { practitioner, sessions } = user
         Log Out
       </button>
     </form>
+
+            {/* Workflow Defaults Management Section */}
+            <div className="bg-white border border-gray-200 rounded-xl p-6 shadow-sm mt-6">
+            <div className="mb-4">
+  <h2 className="text-lg font-semibold text-gray-900">Default Reminder Schedule</h2>
+  <p className="text-sm text-gray-500 mt-0.5">
+    If you want to change defaults for your clients, modify and save them. To use pre-determined defaults, leave the fields as they are or clear them and save.
+  </p>
+</div>
+
+      <form action={updatePractitionerDefaults} className="space-y-4 max-w-xl">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {/* Total Days */}
+          <div>
+            <label className="block text-xs font-medium text-black mb-1">
+              Total Days Until Escalation
+            </label>
+            <input
+              type="number"
+              name="default_total_days"
+              defaultValue={practitioner.default_total_days}
+              min="1"
+              max="30"
+              
+              className="w-full px-3 py-2 border border-gray-300 rounded-lg text-black focus:ring-2 focus:ring-blue-500 focus:outline-none"
+            />
+          </div>
+
+          {/* Time of Day */}
+          <div>
+            <label className="block text-xs font-medium text-black mb-1">
+              Reminder Time of Day
+            </label>
+            <input
+              type="time"
+              name="default_time_of_day"
+              defaultValue={practitioner.default_time_of_day}
+              
+              className="w-full px-3 py-2 border border-gray-300 rounded-lg text-black focus:ring-2 focus:ring-blue-500 focus:outline-none"
+            />
+          </div>
+        </div>
+
+        {/* Fractions Array */}
+        <div>
+          <label className="block text-xs font-medium text-black mb-1">
+            Reminder Gaps Fractions (comma-separated decimals)
+          </label>
+          <input
+            type="text"
+            name="default_fractions"
+            defaultValue={practitioner.default_fractions.join(', ')}
+            placeholder="0.5, 0.3, 0.2"
+            
+            className="w-full px-3 py-2 border border-gray-300 rounded-lg text-black font-mono focus:ring-2 focus:ring-blue-500 focus:outline-none"
+          />
+          <span className="text-[11px] text-gray-400 mt-1 block">
+            Example: 0.5, 0.3, 0.2 divides the timeline proportionally across your total days.
+          </span>
+        </div>
+
+        <div className="pt-2">
+          <button
+            type="submit"
+            className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium rounded-lg transition-colors"
+          >
+            Save
+          </button>
+        </div>
+      </form>
+    </div>
   </div>
 
   {/* Form: Add New Client Request Session */}
